@@ -1,0 +1,25 @@
+name: Validate Architecture Contracts
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  openapi-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Lint OpenAPI 3.0 contract
+        run: npx --yes @redocly/cli lint blueprints/02-contract-first-openapi/openapi.yaml

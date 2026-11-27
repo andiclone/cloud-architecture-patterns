@@ -1,0 +1,310 @@
+openapi: 3.0.3
+info:
+  title: Orders Service API
+  version: 2.0.0
+  description: >
+    Contract-first OpenAPI 3.0 specification for the extracted Orders microservice.
+    Enforces idempotent writes, correlation ID propagation, Bearer JWT security,
+    and RFC 7807 Problem Details error responses.
+  contact:
+    name: Application Architecture Team
+    email: architecture@enterprise-platform.dev
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: https://api.enterprise-platform.dev/v2
+    description: Production API Gateway endpoint
+
+tags:
+  - name: Orders
+    description: Order lifecycle operations owned by the Orders bounded context.
+
+security:
+  - bearerAuth: []
+
+paths:
+  /orders:
+    post:
+      tags:
+        - Orders
+      operationId: createOrder
+      summary: Create a new customer order
+      description: >
+        Creates an order inside the Orders bounded context. Requires an
+        Idempotency-Key header to guarantee safe retries during network failures
+        or dual-run migration phases.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateOrderRequest"
+      responses:
+        "201":
+          description: Order created successfully.
+          headers:
+            X-Correlation-ID:
+              $ref: "#/components/headers/CorrelationId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Order"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /orders/{orderId}:
+    get:
+      tags:
+        - Orders
+      operationId: getOrderById
+      summary: Retrieve an order by ID
+      description: Returns the current projection of an order owned by the authenticated tenant.
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      responses:
+        "200":
+          description: Order found.
+          headers:
+            X-Correlation-ID:
+              $ref: "#/components/headers/CorrelationId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Order"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: OAuth 2.0 / OIDC signed JWT validated at the API Gateway.
+
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Unique client-generated UUID preventing duplicate order creation on retries.
+      schema:
+        type: string
+        format: uuid
+        example: 550e8400-e29b-41d4-a716-446655440000
+
+    OrderId:
+      name: orderId
+      in: path
+      required: true
+      description: Immutable order identifier.
+      schema:
+        type: string
+        pattern: "^ORD-[0-9]{6,}$"
+        example: ORD-100245
+
+  headers:
+    CorrelationId:
+      description: End-to-end trace identifier propagated across gateway and downstream services.
+      schema:
+        type: string
+        format: uuid
+        example: b8f4c1a2-7c2d-4c8a-9b1e-0a1b2c3d4e5f
+
+    RetryAfter:
+      description: Seconds to wait before retrying a rate-limited request.
+      schema:
+        type: integer
+        minimum: 1
+        example: 30
+
+  schemas:
+    OrderItem:
+      type: object
+      additionalProperties: false
+      required:
+        - sku
+        - quantity
+        - unitPriceCents
+      properties:
+        sku:
+          type: string
+          minLength: 3
+          maxLength: 64
+          example: SKU-CLOUD-001
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 500
+          example: 2
+        unitPriceCents:
+          type: integer
+          minimum: 0
+          example: 4990
+
+    CreateOrderRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - customerId
+        - currency
+        - items
+      properties:
+        customerId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: CUST-88412
+        currency:
+          type: string
+          enum:
+            - USD
+            - EUR
+            - MXN
+          example: USD
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/OrderItem"
+
+    Order:
+      type: object
+      additionalProperties: false
+      required:
+        - orderId
+        - customerId
+        - status
+        - currency
+        - totalCents
+        - items
+        - createdAt
+      properties:
+        orderId:
+          type: string
+          example: ORD-100245
+        customerId:
+          type: string
+          example: CUST-88412
+        status:
+          type: string
+          enum:
+            - PENDING
+            - CONFIRMED
+            - CANCELLED
+          example: CONFIRMED
+        currency:
+          type: string
+          enum:
+            - USD
+            - EUR
+            - MXN
+          example: USD
+        totalCents:
+          type: integer
+          minimum: 0
+          example: 9980
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrderItem"
+        createdAt:
+          type: string
+          format: date-time
+          example: "2026-11-27T18:30:00Z"
+
+    ProblemDetails:
+      type: object
+      description: RFC 7807 Problem Details object for HTTP API errors.
+      required:
+        - type
+        - title
+        - status
+      properties:
+        type:
+          type: string
+          format: uri
+          example: https://api.enterprise-platform.dev/errors/validation-failed
+        title:
+          type: string
+          example: Request validation failed
+        status:
+          type: integer
+          example: 400
+        detail:
+          type: string
+          example: Field 'items' must contain at least one entry.
+        correlationId:
+          type: string
+          format: uuid
+          example: b8f4c1a2-7c2d-4c8a-9b1e-0a1b2c3d4e5f
+
+  responses:
+    BadRequest:
+      description: Payload or header failed schema validation.
+      headers:
+        X-Correlation-ID:
+          $ref: "#/components/headers/CorrelationId"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+
+    Unauthorized:
+      description: Missing, expired, or invalid Bearer JWT.
+      headers:
+        X-Correlation-ID:
+          $ref: "#/components/headers/CorrelationId"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+
+    Forbidden:
+      description: Caller lacks required role or scope for this resource.
+      headers:
+        X-Correlation-ID:
+          $ref: "#/components/headers/CorrelationId"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+
+    NotFound:
+      description: Requested order does not exist or is outside tenant scope.
+      headers:
+        X-Correlation-ID:
+          $ref: "#/components/headers/CorrelationId"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+
+    TooManyRequests:
+      description: Caller exceeded sliding-window rate limit.
+      headers:
+        X-Correlation-ID:
+          $ref: "#/components/headers/CorrelationId"
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
